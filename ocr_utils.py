@@ -1,5 +1,6 @@
 import easyocr
-from PIL import Image, ImageDraw  # Thêm ImageDraw để xóa icon
+import cv2
+import numpy as np
 
 class OcrUtils:
     _reader = None
@@ -14,46 +15,57 @@ class OcrUtils:
     @classmethod
     def pre_process_image(cls, image_path):
         """
-        Tiền xử lý nâng cao: Nhị phân hóa + Xóa bỏ lề chứa Icon nhiễu
+        Tiền xử lý nâng cao bằng OpenCV: Chống nhiễu mọi loại nền game
         """
-        img = Image.open(image_path)
+        # 1. Đọc ảnh bằng OpenCV
+        img = cv2.imread(image_path)
         
-        # 1. Chuyển ảnh về hệ ảnh xám (Grayscale)
-        gray_img = img.convert('L')
+        # 2. Chuyển sang ảnh xám
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         
-        # 2. Nhị phân hóa (Thresholding)
-        thresh_img = gray_img.point(lambda p: 255 if p > 170 else 0)
+        # 3. Nâng ngưỡng (Threshold) lên 215 để xóa sạch nền cỏ/công trình sáng màu
+        _, thresh = cv2.threshold(gray, 215, 255, cv2.THRESH_BINARY)
         
-        # 3. XÓA ICON NHIỄU Ở LỀ TRÁI:
-        # Lấy kích thước ảnh
-        width, height = thresh_img.size
-        # Tính toán độ rộng cần xóa (ví dụ: lấy 16% chiều rộng bên trái nơi chứa icon)
+        # 4. Tẩy các đốm nhiễu li ti bằng thuật toán Opening
+        kernel = np.ones((2, 2), np.uint8)
+        clean_thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, kernel)
+        
+        # 5. Nhuộm đen lề trái (16% chiều rộng) để xóa sạch icon
+        height, width = clean_thresh.shape
         margin_to_clear = int(width * 0.16)
+        clean_thresh[:, 0:margin_to_clear] = 0
         
-        # Vẽ một hình chữ nhật màu đen (giá trị 0) đè lên vùng icon
-        canvas = ImageDraw.Draw(thresh_img)
-        canvas.rectangle([0, 0, margin_to_clear, height], fill=0)
-        
-        # Lưu lại file ảnh đã làm sạch hoàn toàn
+        # Lưu lại ảnh để kiểm tra cấu trúc
         processed_path = "processed_resource.png"
-        thresh_img.save(processed_path)
-        return processed_path
+        cv2.imwrite(processed_path, clean_thresh)
+        
+        return processed_path, width
 
     @classmethod
     def extract_numbers(cls, image_path):
         """
-        Đọc ảnh sau khi đã được dọn sạch cả nền lẫn icon nhiễu.
+        Đọc số và tự động loại bỏ các khối chữ "ma" do nhiễu nền bên phải gây ra
         """
         reader = cls.get_reader()
         
-        # Gọi hàm làm sạch ảnh
-        clean_image_path = cls.pre_process_image(image_path)
+        # Lấy ảnh đã làm sạch và chiều rộng ảnh (img_width)
+        clean_image_path, img_width = cls.pre_process_image(image_path)
         
-        # Đọc text từ ảnh đã làm sạch
+        # Đọc text từ ảnh
         results = reader.readtext(clean_image_path, allowlist='0123456789 ')
         
         ket_qua_so = []
         for (bbox, text, prob) in results:
+            # Lấy tọa độ X bắt đầu của khối chữ (nằm ở góc trên bên trái)
+            x_start = bbox[0][0]
+            
+            # --- BỘ LỌC X-FILTER THÔNG MINH ---
+            # Số tài nguyên chuẩn luôn bắt đầu ở góc bên trái (ngay sau icon).
+            # Nếu khối chữ bắt đầu từ giữa ảnh đổ về bên phải (x_start > 55% chiều rộng ảnh),
+            # thì 100% đó là mảng nhiễu nền lọt lưới -> BỎ QUA LUÔN!
+            if x_start > (img_width * 0.55):
+                continue
+                
             clean_text = text.replace(" ", "").strip()
             if clean_text.isdigit():
                 ket_qua_so.append(int(clean_text))
