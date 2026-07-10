@@ -117,7 +117,7 @@ class AdbUtils:
                 os.remove(temp_file)
 
     @staticmethod
-    def drop_troops_line(x1, y1, x2, y2, count=5, delay=0.1):
+    def drop_troops_line(x1, y1, x2, y2, count=8, delay=0.1):
         """
         Rải lính theo một đường thẳng từ (x1, y1) đến (x2, y2).
         
