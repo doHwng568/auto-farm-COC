@@ -2,6 +2,7 @@ import subprocess
 import cv2
 import numpy as np
 import os
+import time
 from PIL import Image
 
 class AdbUtils:
@@ -97,33 +98,63 @@ class AdbUtils:
         Chụp màn hình dựa trên toạ độ được cung cấp
         
         :param coords: Tuple hoặc List chứa 4 tọa độ (x1, y1, x2, y2)
-        x1: tung độ điểm đầu
-        y1: hoành độ điểm đầu 
-        x2: tung độ điểm cuối
-        y2: hoành độ điểm cuối
         """
-        # Tạo tên file tạm để lưu ảnh full màn hình
         temp_file = "temp_full_capture.png"
-        
         try:
-            # 1. Gọi hàm screenshot có sẵn của Class để chụp full màn hình
             AdbUtils.screenshot(temp_file)
-            
-            # 2. Mở ảnh và cắt theo tọa độ vùng cung cấp
             img = Image.open(temp_file)
             cropped_img = img.crop(coords)
             
-            # 3. Lưu lại thành file mới theo đường dẫn output_path
             if output_path:
                 cropped_img.save(output_path)
                 
             return cropped_img
-            
         except Exception as e:
             print(f"[-] Lỗi khi chụp/cắt màn hình theo tọa độ: {e}")
             return None
-            
         finally:
-            # 4. Luôn luôn xóa file ảnh tạm để không làm rác thư viện code
             if os.path.exists(temp_file):
                 os.remove(temp_file)
+
+    @staticmethod
+    def drop_troops_line(x1, y1, x2, y2, count=5, delay=0.1):
+        """
+        Rải lính theo một đường thẳng từ (x1, y1) đến (x2, y2).
+        
+        :param x1: Tọa độ X bắt đầu
+        :param y1: Tọa độ Y bắt đầu
+        :param x2: Tọa độ X kết thúc
+        :param y2: Tọa độ Y kết thúc
+        :param count: Số lượng lính muốn rải (số điểm trên đường thẳng)
+        :param delay: Thời gian nghỉ giữa mỗi lần thả lính (giây). Đặt 0 để thả lính siêu tốc.
+        """
+        if count <= 0:
+            return
+
+        if count == 1:
+            # Dùng swipe tại chỗ (duration nhỏ) để game nhận diện thao tác chạm thực
+            AdbUtils.swipe(x1, y1, x1, y1, duration=30)
+            return
+
+        # Tính toán khoảng cách (bước nhảy) giữa các tọa độ trên trục x và y
+        dx = (x2 - x1) / (count - 1)
+        dy = (y2 - y1) / (count - 1)
+
+        if delay == 0:
+            # Chế độ không delay: Gộp các lệnh ADB để gửi đi 1 lần nhằm tăng tốc
+            cmds = []
+            for i in range(count):
+                target_x = int(x1 + i * dx)
+                target_y = int(y1 + i * dy)
+                cmds.append(f"input swipe {target_x} {target_y} {target_x} {target_y} 100")
+            
+            cmd_chain = " ; ".join(cmds)
+            subprocess.run(["adb", "shell", cmd_chain])
+        else:
+            # Chế độ có delay: Lặp bình thường theo nhịp
+            for i in range(count):
+                target_x = int(x1 + i * dx)
+                target_y = int(y1 + i * dy)
+                
+                AdbUtils.swipe(target_x, target_y, target_x, target_y, duration=100)
+                time.sleep(delay)
