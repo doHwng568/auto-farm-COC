@@ -36,7 +36,7 @@ class OcrUtils:
     @classmethod
     def extract_numbers(cls, image_path):
         """
-        Đọc số và tự động vá các số bị tách rời dựa trên tọa độ hàng ngang (Y)
+        Đọc số, vá chữ theo hàng ngang Y, và thông minh chọn lọc ra 3 tài nguyên chính.
         """
         reader = cls.get_reader()
         clean_image_path, img_width = cls.pre_process_image(image_path)
@@ -49,35 +49,26 @@ class OcrUtils:
             add_margin=0.2
         )
         
-        # Bước 1: Lọc bỏ nhiễu lề phải và chuẩn hóa dữ liệu tọa độ
+        # Bước 1: Lọc nhiễu lề phải
         valid_boxes = []
         for (bbox, text, prob) in results:
-            x_start = bbox[0][0] # Tọa độ X (bên trái)
-            y_top = bbox[0][1]   # Tọa độ Y (bên trên)
-            
+            x_start = bbox[0][0]
+            y_top = bbox[0][1]
             if x_start > (img_width * 0.55):
                 continue
-                
             clean_text = text.replace(" ", "").strip()
             if clean_text.isdigit():
-                valid_boxes.append({
-                    'x': x_start,
-                    'y': y_top,
-                    'text': clean_text
-                })
+                valid_boxes.append({'x': x_start, 'y': y_top, 'text': clean_text})
         
         if not valid_boxes:
             return []
 
-        # Bước 2: Sắp xếp tất cả các hộp theo chiều từ trên xuống dưới (Y tăng dần)
+        # Bước 2: Gom nhóm theo hàng ngang (Y)
         valid_boxes.sort(key=lambda b: b['y'])
-        
-        # Bước 3: Gom nhóm các hộp nằm trên cùng một dòng ngang (sai lệch Y không quá 15 pixel)
         grouped_rows = []
         for box in valid_boxes:
             placed = False
             for row in grouped_rows:
-                # Nếu hộp này có độ cao Y suýt soát với hộp đầu tiên của hàng đó
                 if abs(box['y'] - row[0]['y']) < 15: 
                     row.append(box)
                     placed = True
@@ -85,11 +76,33 @@ class OcrUtils:
             if not placed:
                 grouped_rows.append([box])
         
-        # Bước 4: Với mỗi hàng, xếp các chữ từ trái qua phải (X tăng dần) rồi nối lại
+        # Bước 3: Nối các chữ trong cùng một hàng từ trái qua phải
         ket_qua_so = []
         for row in grouped_rows:
-            row.sort(key=lambda b: b['x']) # Xếp từ trái sang phải
-            combined_text = "".join([b['text'] for b in row]) # Nối chuỗi số lại
+            row.sort(key=lambda b: b['x'])
+            combined_text = "".join([b['text'] for b in row])
             ket_qua_so.append(int(combined_text))
+            
+        # --- BỘ LỌC HẬU XỬ LÝ THÔNG MINH (TRÙM CUỐI) ---
+        # Chỉ xử lý nếu bị lọt lưới ra 4 giá trị trở lên (ví dụ: [1581825, 1704305, 1, 12168])
+        # Nếu chỉ có 3 giá trị, code sẽ bỏ qua và giữ nguyên thứ tự chuẩn chỉnh.
+        if len(ket_qua_so) > 3:
+            # 1. Đánh dấu vị trí ban đầu (để biết dòng nào ở trên, dòng nào ở dưới)
+            indexed_nums = list(enumerate(ket_qua_so)) 
+            # Kết quả ví dụ: [(0, 1581825), (1, 1704305), (2, 1), (3, 12168)]
+            
+            # 2. Sắp xếp theo giá trị số GIẢM DẦN để tìm các dòng "to xác" nhất
+            indexed_nums.sort(key=lambda x: x[1], reverse=True)
+            
+            # 3. Chỉ bốc ra 3 thằng lớn nhất (loại bỏ hoàn toàn các số rác như 1, 2, 3...)
+            top_3 = indexed_nums[:3] 
+            # Lúc này top_3 sẽ chứa: [(1, 1704305), (0, 1581825), (3, 12168)]
+            
+            # 4. Sắp xếp NGƯỢC LẠI theo vị trí dòng ban đầu (index) để đưa về đúng quy chuẩn: Vàng -> Dầu -> Dầu đen
+            top_3.sort(key=lambda x: x[0])
+            # Trở về đúng hàng lối từ trên xuống: [(0, 1581825), (1, 1704305), (3, 12168)]
+            
+            # 5. Giải nén lấy lại danh sách số thuần túy
+            ket_qua_so = [val for idx, val in top_3]
             
         return ket_qua_so
